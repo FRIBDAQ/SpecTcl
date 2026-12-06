@@ -176,6 +176,7 @@ protected:
   unsigned short Service(const std::string& rService);
   std::string         AddressToHostString(in_addr peer);
   void           OpenSocket();
+  static void    setCloseOnExec(int fd);
   void throwIfIncorrectState(State required, const char* doing);
   void dropConnection();
 
