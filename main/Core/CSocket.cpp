@@ -68,6 +68,7 @@ static const char* Copyright= "(C) Copyright Michigan State University 2002, All
 // Standard and network library headers.
 
 #include <unistd.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <sys/types.h>
 #include <sys/socket.h>
@@ -323,6 +324,16 @@ CSocket::Bind(const string& service)
   Peer.sin_family = AF_INET;
   Peer.sin_addr.s_addr = htonl(INADDR_ANY);
 
+  // Without SO_REUSEADDR, bind(2) fails with EADDRINUSE for as long as
+  // connections from a previous server on this port linger in TIME_WAIT.
+  // That bites when a server is restarted and gets the same port back
+  // (e.g. from the NSCLDAQ port manager).
+
+  int reuse = 1;
+  if (setsockopt(m_Fd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+    throw CErrnoException("CSocket::Bind setsockopt(SO_REUSEADDR) failed");
+  }
+
   if(bind(m_Fd, (sockaddr*)&Peer, sizeof(sockaddr_in)) < 0) {
     throw CErrnoException("Error from bind(2) in CSocket::Bind()");
   }
@@ -412,6 +423,7 @@ CSocket::Accept(string& client)
   if(peerFd < 0) {
     throw CErrnoException("CSocket::Accept accept(2) failed");
   }
+  setCloseOnExec(peerFd);
 
   // At this time we have received a good connection. There are two things
   // we need to do:
@@ -1273,7 +1285,26 @@ CSocket::OpenSocket()
   m_Fd = socket(PF_INET, SOCK_STREAM, protocol);
   if(m_Fd == -1) throw
 		   CErrnoException("Creating socket with socket(2)");
+  setCloseOnExec(m_Fd);
 
+}
+/*!
+   Mark a socket close-on-exec so that it is not inherited by programs we
+   start (displayers such as CutiePie/Xamine, Tcl exec'd children).
+   An inherited listener keeps its port bound after we exit, which makes
+   the next bind(2) to that port fail with EADDRINUSE.
+
+   Failure is not fatal; the socket is still usable.
+
+   \param fd - the socket file descriptor.
+*/
+void
+CSocket::setCloseOnExec(int fd)
+{
+  int flags = fcntl(fd, F_GETFD, 0);
+  if (flags != -1) {
+    fcntl(fd, F_SETFD, flags | FD_CLOEXEC);
+  }
 }
 /*!
    Flush buffered input from the socket.
